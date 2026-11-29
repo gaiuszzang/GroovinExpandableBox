@@ -5,12 +5,16 @@ plugins {
 
 android {
     namespace 'io.groovin.expandablebox.sampleapp'
-    compileSdk = 36
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId "io.groovin.expandablebox.sampleapp"
         minSdk 24
-        targetSdk 36
+        targetSdk 37
         versionCode 1
         versionName "1.0"
 

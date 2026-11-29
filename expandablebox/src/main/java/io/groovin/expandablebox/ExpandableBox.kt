@@ -4,7 +4,6 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -12,10 +11,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
-import kotlin.math.round
+import androidx.compose.ui.unit.constrainHeight
+import kotlin.math.roundToInt
 
 
 @Composable
@@ -38,6 +39,9 @@ fun ExpandableBox(
         val expandHeightPx = with(density) { if (expandHeight != Dp.Unspecified) expandHeight.toPx() else maxHeight.toPx() }
         val foldHeightPx = with(density) { foldHeight.toPx().coerceAtMost(expandHeightPx) }
         val halfExpandHeightPx = with(density) { halfExpandHeight.toPx().coerceIn(foldHeightPx, expandHeightPx) }
+        val progressAnchors = remember(foldHeightPx, halfExpandHeightPx, expandHeightPx) {
+            ExpansionProgressAnchors(foldHeightPx, halfExpandHeightPx, expandHeightPx)
+        }
         val anchors = if (foldHeight == halfExpandHeight) {
             mapOf(
                 foldHeightPx to ExpandableBoxStateValue.Fold,
@@ -51,7 +55,7 @@ fun ExpandableBox(
             )
         }
 
-        val nestedScrollConnection = remember(nestedScrollEnabled) {
+        val nestedScrollConnection = remember(nestedScrollEnabled, expandableBoxState) {
             object : NestedScrollConnection {
                 override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                     if (!nestedScrollEnabled) return super.onPreScroll(available, source)
@@ -99,6 +103,7 @@ fun ExpandableBox(
                 .expandableBoxSwipeable(
                     state = expandableBoxState,
                     anchors = anchors,
+                    progressAnchors = progressAnchors,
                     enabled = swipeGestureEnabled && (foldHeightPx > 0 || expandableBoxState.completedValue != ExpandableBoxStateValue.Fold),
                     orientation = Orientation.Vertical,
                     reverseDirection = isDownDirection,
@@ -108,56 +113,27 @@ fun ExpandableBox(
                 )
                 .nestedScroll(nestedScrollConnection)
         ) {
-            val innerHeightDp = with(density) { (expandableBoxState.correctedOffset).toDp() }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(innerHeightDp)
+                    .layout { measurable, constraints ->
+                        // Read animated height during measurement, not composition.
+                        val height = constraints.constrainHeight(
+                            expandableBoxState.correctedOffset.roundToInt().coerceAtLeast(0)
+                        )
+                        val placeable = measurable.measure(
+                            constraints.copy(minHeight = height, maxHeight = height)
+                        )
+                        layout(placeable.width, placeable.height) {
+                            placeable.placeRelative(0, 0)
+                        }
+                    }
             ) {
-                expandableBoxState.updateProgressState(foldHeightPx, halfExpandHeightPx, expandHeightPx)
-                val progressState = expandableBoxState.progressValue
-                val progress = if (progressState == ExpandableBoxStateValue.Fold || progressState == ExpandableBoxStateValue.Folding) {
-                    if (halfExpandHeightPx != 0f) {
-                        (expandableBoxState.correctedOffset / (halfExpandHeightPx)).coerceIn(0f, 1f)
-                    } else {
-                        1f
-                    }
-                } else {
-                    if (expandHeightPx != halfExpandHeightPx) {
-                        ((expandableBoxState.correctedOffset - halfExpandHeightPx) / (expandHeightPx - halfExpandHeightPx)).coerceIn(0f, 1f)
-                    } else {
-                        1f
-                    }
+                val scope = remember(expandableBoxState, progressAnchors, this) {
+                    ExpandableBoxScope(expandableBoxState, progressAnchors, this)
                 }
-                ExpandableBoxScope(
-                    progress,
-                    progressState,
-                    expandableBoxState.completedValue,
-                    this
-                ).content()
+                scope.content()
             }
         }
     }
 }
-
-private fun ExpandableBoxState.updateProgressState(foldHeightPx: Float, halfExpandHeightPx: Float, expandHeightPx: Float) {
-    val stateOffset = correctedOffset
-    progressValue = if (foldHeightPx == halfExpandHeightPx) {
-        when {
-            stateOffset <= foldHeightPx -> ExpandableBoxStateValue.Fold
-            stateOffset > foldHeightPx && stateOffset < expandHeightPx -> ExpandableBoxStateValue.Expanding
-            else -> ExpandableBoxStateValue.Expand
-        }
-    } else {
-        when {
-            stateOffset <= foldHeightPx -> ExpandableBoxStateValue.Fold
-            stateOffset < halfExpandHeightPx -> ExpandableBoxStateValue.Folding
-            stateOffset == halfExpandHeightPx -> ExpandableBoxStateValue.HalfExpand
-            stateOffset > halfExpandHeightPx && stateOffset < expandHeightPx -> ExpandableBoxStateValue.Expanding
-            else -> ExpandableBoxStateValue.Expand
-        }
-    }
-}
-
-private val ExpandableBoxState.correctedOffset: Float
-    get() = round(offset.value * 1000) / 1000

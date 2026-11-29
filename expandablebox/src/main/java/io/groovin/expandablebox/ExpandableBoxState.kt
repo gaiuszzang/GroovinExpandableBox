@@ -17,6 +17,8 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +46,7 @@ import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.round
 import kotlin.math.sign
 import kotlin.math.sin
 
@@ -64,8 +67,14 @@ open class ExpandableBoxState(
     var completedValue: ExpandableBoxStateValue by mutableStateOf(initialValue)
         private set
 
-    var progressValue: ExpandableBoxStateValue by mutableStateOf(initialValue)
-        internal set
+    internal var progressAnchors by mutableStateOf<ExpansionProgressAnchors?>(null)
+
+    val progressValue: ExpandableBoxStateValue by derivedStateOf(structuralEqualityPolicy()) {
+        progressAnchors?.stateAt(correctedOffset) ?: initialValue
+    }
+
+    internal val correctedOffset: Float
+        get() = round(offsetState.floatValue * 1000) / 1000
 
     var isAnimationRunning: Boolean by mutableStateOf(false)
         private set
@@ -368,6 +377,7 @@ internal fun Modifier.expandableBoxSwipeable(
     state: ExpandableBoxState,
     anchors: Map<Float, ExpandableBoxStateValue>,
     orientation: Orientation,
+    progressAnchors: ExpansionProgressAnchors,
     enabled: Boolean = true,
     reverseDirection: Boolean = false,
     interactionSource: MutableInteractionSource? = null,
@@ -397,7 +407,8 @@ internal fun Modifier.expandableBoxSwipeable(
     }
     val density = LocalDensity.current
     state.ensureInit(anchors)
-    LaunchedEffect(anchors, state) {
+    LaunchedEffect(anchors, state, progressAnchors) {
+        state.progressAnchors = progressAnchors
         val oldAnchors = state.anchors
         state.anchors = anchors
         state.resistance = resistance
@@ -605,6 +616,32 @@ object ExpandableBoxSwipeableDefaults {
         } else {
             val basis = anchors.maxOrNull()!! - anchors.minOrNull()!!
             ResistanceConfig(basis, factorAtMin, factorAtMax)
+        }
+    }
+}
+
+/** Geometry shared by the derived phase and fraction; no composition-time state writes. */
+internal data class ExpansionProgressAnchors(
+    val fold: Float,
+    val halfExpand: Float,
+    val expand: Float
+) {
+    fun stateAt(offset: Float): ExpandableBoxStateValue = when {
+        offset <= fold -> ExpandableBoxStateValue.Fold
+        fold != halfExpand && offset < halfExpand -> ExpandableBoxStateValue.Folding
+        fold != halfExpand && offset == halfExpand -> ExpandableBoxStateValue.HalfExpand
+        offset < expand -> ExpandableBoxStateValue.Expanding
+        else -> ExpandableBoxStateValue.Expand
+    }
+
+    fun progressAt(offset: Float): Float {
+        val phase = stateAt(offset)
+        return if (phase == ExpandableBoxStateValue.Fold || phase == ExpandableBoxStateValue.Folding) {
+            if (halfExpand != 0f) (offset / halfExpand).coerceIn(0f, 1f) else 1f
+        } else {
+            if (expand != halfExpand) {
+                ((offset - halfExpand) / (expand - halfExpand)).coerceIn(0f, 1f)
+            } else 1f
         }
     }
 }
